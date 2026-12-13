@@ -32,34 +32,52 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isAdmin() {
+    function isBootstrappedAdmin() {
       return isSignedIn()
         && request.auth.token.email_verified == true
         && (
-          request.auth.token.email == 'setineahokhosh@gmail.com' ||
-          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          request.auth.token.email.lower() == 'ahokhosh@gmail.com' ||
+          request.auth.token.email.lower() == 'setineahokhosh@gmail.com'
+        );
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && (
+          isBootstrappedAdmin() ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+          )
         );
     }
 
     // --- Validation Blueprints ---
+    function isValidUserRole(role) {
+      return role in ['user', 'admin'];
+    }
+
     function isValidUserProfile(data, userId) {
-      return data.keys().hasAll(['uid', 'displayName', 'organization', 'phone', 'bio', 'email', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'organization', 'phone', 'bio', 'email', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['uid', 'displayName', 'organization', 'phone', 'bio', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'organization', 'phone', 'bio', 'email', 'role', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
         && data.organization is string && data.organization.size() <= 100
         && data.phone is string && data.phone.size() <= 40
         && data.bio is string && data.bio.size() <= 240
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.role is string && isValidUserRole(data.role)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidAdminRecord(data, userId) {
-      return data.keys().hasAll(['uid', 'email', 'addedBy', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'email', 'addedBy', 'createdAt'])
+      return data.keys().hasAll(['uid', 'email', 'role', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'addedBy', 'createdAt'])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.role is string && data.role in ['super_admin', 'admin']
         && data.addedBy is string && isValidId(data.addedBy)
         && data.createdAt is timestamp;
     }
@@ -130,7 +148,7 @@ service cloud.firestore {
 
     // --- Collection Rules ---
 
-    // 1. Users (PII Isolated)
+    // 1. Users (PII Isolated + RBAC Role)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -140,18 +158,41 @@ service cloud.firestore {
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().email == request.auth.token.email
+        && (incoming().role == 'user' || isBootstrappedAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isAuthenticatedUser()
         && isValidId(userId)
-        && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'organization', 'phone', 'bio', 'updatedAt']);
+        && (
+          (
+            isOwner(userId) &&
+            (
+              (
+                ('role' in existing()) &&
+                incoming().role == existing().role &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'organization', 'phone', 'bio', 'updatedAt'])
+              )
+              ||
+              (
+                !('role' in existing()) &&
+                incoming().role == (isBootstrappedAdmin() ? 'admin' : 'user') &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'organization', 'phone', 'bio', 'role', 'updatedAt'])
+              )
+            )
+          )
+          ||
+          (
+            isAdmin() &&
+            !(existing().email.lower() == 'ahokhosh@gmail.com' && incoming().role != 'admin') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+          )
+        );
 
       allow delete: if isValidId(userId) && isAdmin();
     }
@@ -167,8 +208,19 @@ service cloud.firestore {
         && incoming().addedBy == request.auth.uid
         && incoming().createdAt == request.time;
 
-      allow update: if false;
-      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+      allow update: if isAdmin()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().addedBy == existing().addedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role']);
+
+      allow delete: if isValidId(userId)
+        && isAdmin()
+        && userId != request.auth.uid
+        && existing().email.lower() != 'ahokhosh@gmail.com';
     }
 
     // 3. Counters (Sequential Notice Numbering)

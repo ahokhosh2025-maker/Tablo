@@ -164,7 +164,10 @@ export function AuthSheet({
           cred.user.uid,
           cred.user.email || email.trim(),
           cleanName,
-          organization.trim()
+          organization.trim(),
+          '',
+          '',
+          cred.user.emailVerified
         );
         onProfileSaved(created);
         onClose();
@@ -193,7 +196,10 @@ export function AuthSheet({
         firebaseUser.uid,
         firebaseUser.email || '',
         cleanName,
-        organization.trim()
+        organization.trim(),
+        '',
+        '',
+        firebaseUser.emailVerified
       );
       onProfileSaved(created);
       onClose();

@@ -21,9 +21,11 @@ import { NoticeDetailView } from './components/NoticeDetailView';
 import { NoticeFormView } from './components/NoticeFormView';
 import { ProfilePageView } from './components/ProfilePageView';
 import { QrModal } from './components/QrModal';
+import { sendEmailVerification } from 'firebase/auth';
 import { auth, logoutUser } from './firebase';
 import {
   checkIsAdmin,
+  ensureAdminBootstrapInDb,
   fetchAllNoticesForAdmin,
   fetchApprovedNotices,
   fetchMyNotices,
@@ -33,6 +35,7 @@ import {
 import {
   CATEGORY_META,
   FIELD_LIMITS,
+  isBootstrappedAdminEmail,
   type Notice,
   type NoticeCategory,
   type UserProfile,
@@ -105,15 +108,32 @@ export default function App() {
   const [editingNotice, setEditingNotice] = useState<Notice | null>(null);
   const [connectionError, setConnectionError] = useState(false);
 
+  const [verificationNoticeSent, setVerificationNoticeSent] = useState(false);
+
   const syncUserProfile = useCallback(async (user: FirebaseUser) => {
     try {
       const [prof, adminFlag] = await Promise.all([
         getUserProfile(user.uid),
-        checkIsAdmin(user.uid, user.email),
+        checkIsAdmin(user.uid, user.email, user.emailVerified),
       ]);
       setConnectionError(false);
-      setProfile(prof);
-      setIsAdmin(adminFlag);
+
+      const isBootstrappedVerified =
+        user.emailVerified && isBootstrappedAdminEmail(user.email);
+      if (isBootstrappedVerified) {
+        await ensureAdminBootstrapInDb(user.uid, user.email || '');
+      }
+
+      const effectiveAdmin =
+        adminFlag ||
+        (Boolean(prof) && prof?.role === 'admin' && (user.emailVerified || !isBootstrappedAdminEmail(user.email)));
+
+      setProfile(
+        prof && isBootstrappedVerified && prof.role !== 'admin'
+          ? { ...prof, role: 'admin' }
+          : prof
+      );
+      setIsAdmin(Boolean(effectiveAdmin));
       if (!prof) {
         setAuthMode('register');
         setAuthSheetOpen(true);
@@ -498,6 +518,35 @@ export default function App() {
             </div>
           </div>
         )}
+        {firebaseUser &&
+          !isAdmin &&
+          !firebaseUser.emailVerified &&
+          isBootstrappedAdminEmail(firebaseUser.email) && (
+            <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4">
+              <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs sm:text-sm text-indigo-900">
+                  <ShieldCheck className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span>
+                    ایمیل شما به عنوان مدیر اول ثبت شده است. برای فعال‌سازی دسترسی پنل مدیر در دیتابیس، لطفاً با حساب گوگل وارد شوید یا ایمیل خود را از طریق لینک ارسال‌شده تایید کنید.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await sendEmailVerification(firebaseUser);
+                      setVerificationNoticeSent(true);
+                    } catch {
+                      // Ignore rate-limit
+                    }
+                  }}
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors shrink-0"
+                >
+                  {verificationNoticeSent ? 'ایمیل تایید ارسال شد' : 'ارسال ایمیل تایید'}
+                </button>
+              </div>
+            </div>
+          )}
         {view === 'home' && (
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-6">
             {/* Compact Hero Action Banner */}

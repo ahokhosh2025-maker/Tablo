@@ -12,18 +12,21 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, isOfflineFirestoreError, OperationType } from '../firebase';
 import {
   type AdminRecord,
   CATEGORY_META,
   FIELD_LIMITS,
+  isBootstrappedAdminEmail,
   type Notice,
   type NoticeFormInput,
   type NoticeMedia,
   type NoticeStatus,
   PRIMARY_ADMIN_EMAIL,
   type UserProfile,
+  type UserRole,
 } from '../types';
 
 async function withOfflineRetry<T>(fn: () => Promise<T>, attempts = 2): Promise<T> {
@@ -106,6 +109,8 @@ export async function getUserProfile(uid: string): Promise<UserProfile | null> {
     const snap = await withOfflineRetry(() => getDoc(doc(db, 'users', uid)));
     if (!snap.exists()) return null;
     const raw = snap.data() as Partial<UserProfile>;
+    const inferredRole: UserRole =
+      raw.role === 'admin' || isBootstrappedAdminEmail(raw.email) ? 'admin' : 'user';
     return {
       uid: raw.uid || uid,
       displayName: raw.displayName || 'کاربر تابلو',
@@ -113,6 +118,7 @@ export async function getUserProfile(uid: string): Promise<UserProfile | null> {
       phone: raw.phone || '',
       bio: raw.bio || '',
       email: raw.email || '',
+      role: inferredRole,
       createdAt: raw.createdAt!,
       updatedAt: raw.updatedAt!,
     };
@@ -127,7 +133,8 @@ export async function createUserProfile(
   displayName: string,
   organization = '',
   phone = '',
-  bio = ''
+  bio = '',
+  emailVerified = false
 ): Promise<UserProfile> {
   const path = `users/${uid}`;
   const cleanName = clampText(displayName || 'کاربر تابلو', FIELD_LIMITS.displayNameMax);
@@ -136,6 +143,8 @@ export async function createUserProfile(
   const cleanPhone = clampText(phone, FIELD_LIMITS.phoneMax);
   const cleanBio = clampText(bio, FIELD_LIMITS.bioMax);
   const cleanEmail = clampText(email, 150);
+  const isPrimary = emailVerified && isBootstrappedAdminEmail(cleanEmail);
+  const role: UserRole = isPrimary ? 'admin' : 'user';
 
   try {
     await setDoc(doc(db, 'users', uid), {
@@ -145,9 +154,13 @@ export async function createUserProfile(
       phone: cleanPhone,
       bio: cleanBio,
       email: cleanEmail,
+      role,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    if (isPrimary) {
+      await ensureAdminBootstrapInDb(uid, cleanEmail).catch(() => {});
+    }
     const created = await getDoc(doc(db, 'users', uid));
     return created.data() as UserProfile;
   } catch (error) {
@@ -160,7 +173,8 @@ export async function updateUserProfile(
   displayName: string,
   organization: string,
   phone: string,
-  bio: string
+  bio: string,
+  role: UserRole = 'user'
 ): Promise<void> {
   const path = `users/${uid}`;
   const cleanName = clampText(displayName, FIELD_LIMITS.displayNameMax);
@@ -174,6 +188,7 @@ export async function updateUserProfile(
       organization: cleanOrg,
       phone: cleanPhone,
       bio: cleanBio,
+      role,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -181,8 +196,55 @@ export async function updateUserProfile(
   }
 }
 
-export async function checkIsAdmin(uid: string, email?: string | null): Promise<boolean> {
-  if (email && email.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase()) {
+export async function ensureAdminBootstrapInDb(
+  uid: string,
+  email: string
+): Promise<void> {
+  if (!FIELD_LIMITS.idPattern.test(uid) || !isBootstrappedAdminEmail(email)) return;
+  const normalizedEmail = clampText(email.toLowerCase(), 150);
+  const desiredAdminRole =
+    normalizedEmail === PRIMARY_ADMIN_EMAIL.toLowerCase() ? 'super_admin' : 'admin';
+
+  try {
+    const adminRef = doc(db, 'admins', uid);
+    const adminSnap = await getDoc(adminRef);
+    if (!adminSnap.exists()) {
+      await setDoc(adminRef, {
+        uid,
+        email: normalizedEmail,
+        role: desiredAdminRole,
+        addedBy: uid,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      const data = adminSnap.data() as Partial<AdminRecord>;
+      if (data.role !== desiredAdminRole) {
+        await updateDoc(adminRef, { role: desiredAdminRole });
+      }
+    }
+
+    const userRef = doc(db, 'users', uid);
+    const userSnap = await getDoc(userRef);
+    if (userSnap.exists()) {
+      const userData = userSnap.data() as Partial<UserProfile>;
+      if (userData.role !== 'admin') {
+        await updateDoc(userRef, {
+          role: 'admin',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch {
+    // Non-fatal if bootstrap sync hits transient offline state
+  }
+}
+
+export async function checkIsAdmin(
+  uid: string,
+  email?: string | null,
+  emailVerified = false
+): Promise<boolean> {
+  if (emailVerified && isBootstrappedAdminEmail(email)) {
     return true;
   }
   if (!FIELD_LIMITS.idPattern.test(uid)) return false;
@@ -430,12 +492,89 @@ export async function removeNotice(noticeId: string, hasImage = false): Promise<
   }
 }
 
+export async function fetchAllUsersForAdmin(): Promise<UserProfile[]> {
+  const path = 'users';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocs(q);
+    const list = snap.docs.map((d) => {
+      const raw = d.data() as Partial<UserProfile>;
+      const role: UserRole =
+        raw.role === 'admin' || isBootstrappedAdminEmail(raw.email) ? 'admin' : 'user';
+      return {
+        uid: raw.uid || d.id,
+        displayName: raw.displayName || 'کاربر تابلو',
+        organization: raw.organization || '',
+        phone: raw.phone || '',
+        bio: raw.bio || '',
+        email: raw.email || '',
+        role,
+        createdAt: raw.createdAt!,
+        updatedAt: raw.updatedAt!,
+      };
+    });
+    return list.sort((a, b) => {
+      if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
+      const aMs = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+      const bMs = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+      return bMs - aMs;
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function setUserAdminRole(
+  targetUser: UserProfile,
+  makeAdmin: boolean,
+  actorUid: string
+): Promise<void> {
+  const path = `users/${targetUser.uid}`;
+  try {
+    const batch = writeBatch(db);
+    const nextRole: UserRole = makeAdmin ? 'admin' : 'user';
+    batch.update(doc(db, 'users', targetUser.uid), {
+      role: nextRole,
+      updatedAt: serverTimestamp(),
+    });
+
+    const adminRef = doc(db, 'admins', targetUser.uid);
+    if (makeAdmin) {
+      batch.set(adminRef, {
+        uid: targetUser.uid,
+        email: clampText(targetUser.email, 150),
+        role:
+          targetUser.email.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase()
+            ? 'super_admin'
+            : 'admin',
+        addedBy: actorUid,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      batch.delete(adminRef);
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function fetchAdminRecords(): Promise<AdminRecord[]> {
   const path = 'admins';
   try {
     const q = query(collection(db, path), limit(50));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as AdminRecord);
+    return snap.docs.map((d) => {
+      const raw = d.data() as Partial<AdminRecord>;
+      return {
+        uid: raw.uid || d.id,
+        email: raw.email || '',
+        role: raw.role === 'super_admin' ? 'super_admin' : 'admin',
+        addedBy: raw.addedBy || '',
+        createdAt: raw.createdAt!,
+      };
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -453,9 +592,22 @@ export async function addAdminRecord(
     await setDoc(doc(db, 'admins', cleanUid), {
       uid: cleanUid,
       email: cleanEmail,
+      role:
+        cleanEmail.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase()
+          ? 'super_admin'
+          : 'admin',
       addedBy: addedByUid,
       createdAt: serverTimestamp(),
     });
+
+    const userRef = doc(db, 'users', cleanUid);
+    const userSnap = await getDoc(userRef);
+    if (userSnap.exists()) {
+      await updateDoc(userRef, {
+        role: 'admin',
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -465,6 +617,14 @@ export async function deleteAdminRecord(targetUid: string): Promise<void> {
   const path = `admins/${targetUid}`;
   try {
     await deleteDoc(doc(db, 'admins', targetUid));
+    const userRef = doc(db, 'users', targetUid);
+    const userSnap = await getDoc(userRef);
+    if (userSnap.exists()) {
+      await updateDoc(userRef, {
+        role: 'user',
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

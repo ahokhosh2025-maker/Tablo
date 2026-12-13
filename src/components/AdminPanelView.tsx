@@ -6,9 +6,12 @@ import {
   QrCode,
   Search,
   Shield,
+  ShieldAlert,
   Sparkles,
   Trash2,
+  UserCheck,
   UserPlus,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -16,9 +19,11 @@ import {
   addAdminRecord,
   deleteAdminRecord,
   fetchAdminRecords,
+  fetchAllUsersForAdmin,
   moderateNotice,
   removeNotice,
   seedSampleNotices,
+  setUserAdminRole,
 } from '../services/noticeService';
 import {
   type AdminRecord,
@@ -26,6 +31,7 @@ import {
   FIELD_LIMITS,
   type Notice,
   type NoticeStatus,
+  PRIMARY_ADMIN_EMAIL,
   type UserProfile,
 } from '../types';
 import { formatPersianDateTime } from '../utils/formatters';
@@ -56,15 +62,27 @@ export function AdminPanelView({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
 
-  // Admin registry management
+  // Admin & User Role registry management
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [userSearch, setUserSearch] = useState('');
+  const [roleBusyUid, setRoleBusyUid] = useState<string | null>(null);
   const [admins, setAdmins] = useState<AdminRecord[]>([]);
   const [newAdminUid, setNewAdminUid] = useState('');
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [adminError, setAdminError] = useState<string | null>(null);
   const [addingAdmin, setAddingAdmin] = useState(false);
 
+  async function refreshUsersAndAdmins() {
+    const [uList, aList] = await Promise.all([
+      fetchAllUsersForAdmin().catch(() => [] as UserProfile[]),
+      fetchAdminRecords().catch(() => [] as AdminRecord[]),
+    ]);
+    setUsers(uList);
+    setAdmins(aList);
+  }
+
   useEffect(() => {
-    void fetchAdminRecords().then(setAdmins).catch(() => {});
+    void refreshUsersAndAdmins();
   }, []);
 
   const counts = {
@@ -167,8 +185,7 @@ export function AdminPanelView({
       await addAdminRecord(uid, email, profile.uid);
       setNewAdminUid('');
       setNewAdminEmail('');
-      const updated = await fetchAdminRecords();
-      setAdmins(updated);
+      await refreshUsersAndAdmins();
     } catch {
       setAdminError('افزودن مدیر جدید با خطا مواجه شد.');
     } finally {
@@ -178,9 +195,40 @@ export function AdminPanelView({
 
   async function handleRemoveAdmin(uid: string) {
     await deleteAdminRecord(uid);
-    const updated = await fetchAdminRecords();
-    setAdmins(updated);
+    await refreshUsersAndAdmins();
   }
+
+  async function handleToggleUserRole(targetUser: UserProfile) {
+    const isPrimary =
+      targetUser.email.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+    if (isPrimary) return;
+
+    const currentlyAdmin =
+      targetUser.role === 'admin' || admins.some((a) => a.uid === targetUser.uid);
+    if (targetUser.uid === profile.uid && currentlyAdmin) return;
+
+    setAdminError(null);
+    setRoleBusyUid(targetUser.uid);
+    try {
+      await setUserAdminRole(targetUser, !currentlyAdmin, profile.uid);
+      await refreshUsersAndAdmins();
+    } catch {
+      setAdminError('تغییر نقش کاربر در دیتابیس با خطا مواجه شد.');
+    } finally {
+      setRoleBusyUid(null);
+    }
+  }
+
+  const adminUidSet = new Set(admins.map((a) => a.uid));
+  const filteredUsers = users.filter((u) => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      u.displayName.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      u.organization.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-5 sm:py-8 space-y-6">
@@ -490,77 +538,217 @@ export function AdminPanelView({
         </div>
       )}
 
-      {/* Admin Access Delegation */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
-        <div className="flex items-center gap-2.5">
-          <Shield className="w-5 h-5 text-indigo-600" />
-          <h2 className="text-base font-bold text-slate-900">
-            مدیریت مدیران همکار
-          </h2>
+      {/* Database Roles & Admin Access Delegation */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2.5">
+              <Shield className="w-5 h-5 text-indigo-600" />
+              <h2 className="text-base font-bold text-slate-900">
+                مدیریت نقش‌ها و دسترسی پنل مدیر
+              </h2>
+            </div>
+            <p className="text-xs text-slate-500">
+              مدیر اول سیستم:{' '}
+              <span dir="ltr" className="font-mono-code font-semibold text-slate-700">
+                {PRIMARY_ADMIN_EMAIL}
+              </span>
+            </p>
+          </div>
+
+          <div className="relative sm:w-64">
+            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              placeholder="جستجوی نام یا ایمیل کاربر..."
+              className="w-full min-h-[42px] pr-9 pl-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-indigo-600"
+            />
+          </div>
         </div>
 
-        <form
-          onSubmit={handleAddAdmin}
-          className="grid grid-cols-1 sm:grid-cols-12 gap-2.5"
-        >
-          <input
-            type="text"
-            dir="ltr"
-            required
-            value={newAdminUid}
-            onChange={(e) => setNewAdminUid(e.target.value)}
-            placeholder="User UID"
-            className="sm:col-span-5 min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-xs font-mono-code text-slate-900 focus:outline-none focus:border-indigo-600"
-          />
-          <input
-            type="email"
-            dir="ltr"
-            required
-            value={newAdminEmail}
-            onChange={(e) => setNewAdminEmail(e.target.value)}
-            placeholder="admin@example.com"
-            className="sm:col-span-5 min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-xs font-mono-code text-slate-900 focus:outline-none focus:border-indigo-600"
-          />
-          <button
-            type="submit"
-            disabled={addingAdmin}
-            className="sm:col-span-2 min-h-[44px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
-          >
-            <UserPlus className="w-4 h-4" />
-            <span>افزودن</span>
-          </button>
-        </form>
-
-        {adminError && <p className="text-xs text-rose-600">{adminError}</p>}
-
-        {admins.length > 0 && (
-          <div className="divide-y divide-slate-100 border-t border-slate-100">
-            {admins.map((adm) => (
-              <div
-                key={adm.uid}
-                className="py-2.5 flex items-center justify-between gap-3 text-xs"
-              >
-                <div className="min-w-0">
-                  <p className="font-semibold text-slate-800 truncate" dir="ltr">
-                    {adm.email}
-                  </p>
-                  <p className="font-mono-code text-slate-400 truncate" dir="ltr">
-                    {adm.uid}
-                  </p>
-                </div>
-                {adm.uid !== profile.uid && (
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveAdmin(adm.uid)}
-                    className="min-h-[36px] px-3 rounded-lg text-rose-600 hover:bg-rose-50 font-medium"
-                  >
-                    حذف دسترسی
-                  </button>
-                )}
-              </div>
-            ))}
+        {adminError && (
+          <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs text-rose-700">
+            {adminError}
           </div>
         )}
+
+        {/* Registered Users & Roles List */}
+        {filteredUsers.length > 0 ? (
+          <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+            {filteredUsers.map((u) => {
+              const isPrimaryUser =
+                u.email.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+              const isUserAdmin =
+                isPrimaryUser || u.role === 'admin' || adminUidSet.has(u.uid);
+              const isSelf = u.uid === profile.uid;
+              const isRoleBusy = roleBusyUid === u.uid;
+
+              return (
+                <div
+                  key={u.uid}
+                  className="p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="text-sm font-bold text-slate-900">
+                        {u.displayName}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
+                      <span
+                        className={`font-semibold inline-flex items-center gap-1 ${
+                          isPrimaryUser
+                            ? 'text-indigo-700'
+                            : isUserAdmin
+                              ? 'text-emerald-700'
+                              : 'text-slate-500'
+                        }`}
+                      >
+                        {isUserAdmin ? (
+                          <UserCheck className="w-3.5 h-3.5" />
+                        ) : (
+                          <Users className="w-3.5 h-3.5" />
+                        )}
+                        {isPrimaryUser
+                          ? 'مدیر اول (اصلی)'
+                          : isUserAdmin
+                            ? 'نقش مدیر (admin)'
+                            : 'کاربر عادی (user)'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                      <span dir="ltr" className="font-mono-code truncate">
+                        {u.email}
+                      </span>
+                      {u.organization && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">{u.organization}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="shrink-0">
+                    {isPrimaryUser ? (
+                      <span className="text-xs font-medium text-slate-400">
+                        غیرقابل تغییر
+                      </span>
+                    ) : isSelf && isUserAdmin ? (
+                      <span className="text-xs font-medium text-slate-400">
+                        حساب فعال شما
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isRoleBusy}
+                        onClick={() => handleToggleUserRole(u)}
+                        className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5 disabled:opacity-60 ${
+                          isUserAdmin
+                            ? 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                            : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700'
+                        }`}
+                      >
+                        {isUserAdmin ? (
+                          <>
+                            <ShieldAlert className="w-3.5 h-3.5" />
+                            <span>{isRoleBusy ? '...' : 'لغو نقش مدیر'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="w-3.5 h-3.5" />
+                            <span>{isRoleBusy ? '...' : 'ارتقا به نقش مدیر'}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-xs text-slate-500">
+            کاربری مطابق با جستجو یافت نشد.
+          </p>
+        )}
+
+        {/* Direct UID Assignment (optional fallback) */}
+        <details className="pt-2">
+          <summary className="text-xs font-semibold text-slate-600 cursor-pointer hover:text-slate-900 select-none">
+            ثبت دستی مدیر با شناسه کاربری (UID)
+          </summary>
+          <div className="mt-3 space-y-3">
+            <form
+              onSubmit={handleAddAdmin}
+              className="grid grid-cols-1 sm:grid-cols-12 gap-2.5"
+            >
+              <input
+                type="text"
+                dir="ltr"
+                required
+                value={newAdminUid}
+                onChange={(e) => setNewAdminUid(e.target.value)}
+                placeholder="User UID"
+                className="sm:col-span-5 min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-xs font-mono-code text-slate-900 focus:outline-none focus:border-indigo-600"
+              />
+              <input
+                type="email"
+                dir="ltr"
+                required
+                value={newAdminEmail}
+                onChange={(e) => setNewAdminEmail(e.target.value)}
+                placeholder="admin@example.com"
+                className="sm:col-span-5 min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-xs font-mono-code text-slate-900 focus:outline-none focus:border-indigo-600"
+              />
+              <button
+                type="submit"
+                disabled={addingAdmin}
+                className="sm:col-span-2 min-h-[44px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>افزودن</span>
+              </button>
+            </form>
+
+            {admins.length > 0 && (
+              <div className="divide-y divide-slate-100 border-t border-slate-100">
+                {admins.map((adm) => {
+                  const isPrimaryAdminRecord =
+                    adm.email.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+                  return (
+                    <div
+                      key={adm.uid}
+                      className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-800 truncate" dir="ltr">
+                          {adm.email}{' '}
+                          <span className="text-slate-400 font-normal">
+                            ({adm.role === 'super_admin' ? 'super_admin' : 'admin'})
+                          </span>
+                        </p>
+                        <p className="font-mono-code text-slate-400 truncate" dir="ltr">
+                          {adm.uid}
+                        </p>
+                      </div>
+                      {adm.uid !== profile.uid && !isPrimaryAdminRecord && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAdmin(adm.uid)}
+                          className="min-h-[36px] px-3 rounded-lg text-rose-600 hover:bg-rose-50 font-medium"
+                        >
+                          حذف دسترسی
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </details>
       </section>
     </div>
   );

@@ -37,6 +37,10 @@
           "minLength": 3,
           "maxLength": 150
         },
+        "role": {
+          "type": "string",
+          "enum": ["user", "admin"]
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -46,7 +50,7 @@
           "format": "date-time"
         }
       },
-      "required": ["uid", "displayName", "organization", "phone", "bio", "email", "createdAt", "updatedAt"]
+      "required": ["uid", "displayName", "organization", "phone", "bio", "email", "role", "createdAt", "updatedAt"]
     },
     "AdminRecord": {
       "title": "AdminRecord",
@@ -65,6 +69,10 @@
           "minLength": 3,
           "maxLength": 150
         },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "admin"]
+        },
         "addedBy": {
           "type": "string",
           "minLength": 1,
@@ -76,7 +84,7 @@
           "format": "date-time"
         }
       },
-      "required": ["uid", "email", "addedBy", "createdAt"]
+      "required": ["uid", "email", "role", "addedBy", "createdAt"]
     },
     "NoticeCounter": {
       "title": "NoticeCounter",

@@ -10,6 +10,9 @@ export type NoticeCategory =
 
 export type NoticeStatus = 'pending' | 'approved' | 'rejected';
 
+export type UserRole = 'user' | 'admin';
+export type AdminRole = 'super_admin' | 'admin';
+
 export interface UserProfile {
   uid: string;
   displayName: string;
@@ -17,6 +20,7 @@ export interface UserProfile {
   phone: string;
   bio: string;
   email: string;
+  role: UserRole;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -24,6 +28,7 @@ export interface UserProfile {
 export interface AdminRecord {
   uid: string;
   email: string;
+  role: AdminRole;
   addedBy: string;
   createdAt: Timestamp;
 }
@@ -90,7 +95,17 @@ export const FIELD_LIMITS = {
   imageDataMax: 600000,
 } as const;
 
-export const PRIMARY_ADMIN_EMAIL = 'setineahokhosh@gmail.com';
+export const PRIMARY_ADMIN_EMAIL = 'ahokhosh@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAILS = [
+  'ahokhosh@gmail.com',
+  'setineahokhosh@gmail.com',
+] as const;
+
+export function isBootstrappedAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return BOOTSTRAPPED_ADMIN_EMAILS.some((e) => e === normalized);
+}
 
 export const CATEGORY_META: Record<
   NoticeCategory,

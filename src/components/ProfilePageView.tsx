@@ -100,7 +100,8 @@ export function ProfilePageView({
         cleanName,
         organization.trim(),
         phone.trim(),
-        bio.trim()
+        bio.trim(),
+        profile.role
       );
       onProfileUpdated({
         ...profile,
@@ -157,7 +158,9 @@ export function ProfilePageView({
               {isAdmin && (
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700">
                   <ShieldCheck className="w-4 h-4" />
-                  مدیر سامانه
+                  {profile.email.toLowerCase() === 'ahokhosh@gmail.com'
+                    ? 'مدیر اصلی سامانه'
+                    : 'مدیر سامانه'}
                 </span>
               )}
             </div>
