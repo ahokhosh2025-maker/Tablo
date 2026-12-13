@@ -12,34 +12,84 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <style>
+      #nl-badge-frame,
+      #nl-hud-frame,
+      iframe[title="Powered by Netlify"],
+      iframe[title="Netlify"] {
+        display: none !important;
+        visibility: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        width: 0 !important;
+        height: 0 !important;
+      }
+      iframe[title*="netlify" i] {
+        display: none !important;
+        visibility: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        width: 0 !important;
+        height: 0 !important;
+      }
+    </style>
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased selection:bg-indigo-100 selection:text-indigo-900">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     <script>
-      window.addEventListener('load', function () {
-        function hideNetlifyOverlay() {
+      (function () {
+        function isNetlifyHudElement(el) {
+          if (!el || el.nodeType !== 1 || el.id === 'root') return false;
+          if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'LINK') return false;
+          var id = (el.id || '').toLowerCase();
+          var title = (el.getAttribute ? (el.getAttribute('title') || '') : '').toLowerCase();
+          var cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+          var text = (el.textContent || '').toLowerCase();
+          var hasNetlifyLink = !!(el.querySelector && el.querySelector('a[href*="netlify.com"], #nl-badge-frame, #nl-hud-frame'));
+          return (
+            id === 'nl-badge-frame' ||
+            id === 'nl-hud-frame' ||
+            title.indexOf('netlify') !== -1 ||
+            id.indexOf('netlify') !== -1 ||
+            cls.indexOf('netlify') !== -1 ||
+            text.indexOf('powered by netlify') !== -1 ||
+            hasNetlifyLink
+          );
+        }
+
+        function removeNetlifyHud() {
+          var direct = document.querySelectorAll(
+            '#nl-badge-frame, #nl-hud-frame, iframe[title*="Netlify"], iframe[title*="netlify"]'
+          );
+          for (var d = 0; d < direct.length; d++) {
+            direct[d].style.setProperty('display', 'none', 'important');
+            if (direct[d].parentNode) direct[d].parentNode.removeChild(direct[d]);
+          }
           var nodes = document.querySelectorAll('body > *:not(#root), html > *:not(head):not(body)');
           for (var i = 0; i < nodes.length; i++) {
-            var el = nodes[i];
-            if (!el || el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'LINK') continue;
-            var text = (el.textContent || '').toLowerCase();
-            var attrs = ((el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '')).toLowerCase();
-            var hasNetlifyLink = !!(el.querySelector && el.querySelector('a[href*="netlify.com"]'));
-            if (
-              text.indexOf('powered by netlify') !== -1 ||
-              text.indexOf('netlify') !== -1 ||
-              attrs.indexOf('netlify') !== -1 ||
-              hasNetlifyLink
-            ) {
-              el.style.setProperty('display', 'none', 'important');
+            if (isNetlifyHudElement(nodes[i])) {
+              nodes[i].style.setProperty('display', 'none', 'important');
+              if (nodes[i].parentNode) nodes[i].parentNode.removeChild(nodes[i]);
             }
           }
         }
-        setTimeout(hideNetlifyOverlay, 1200);
-        setTimeout(hideNetlifyOverlay, 3000);
-        setTimeout(hideNetlifyOverlay, 6000);
-      });
+
+        if (typeof MutationObserver !== 'undefined') {
+          var observer = new MutationObserver(function () {
+            removeNetlifyHud();
+          });
+          observer.observe(document.documentElement, { childList: true, subtree: true });
+        }
+
+        window.addEventListener('load', function () {
+          removeNetlifyHud();
+          setTimeout(removeNetlifyHud, 300);
+          setTimeout(removeNetlifyHud, 1200);
+          setTimeout(removeNetlifyHud, 3000);
+          setTimeout(removeNetlifyHud, 6000);
+        });
+      })();
     </script>
   </body>
 </html>
