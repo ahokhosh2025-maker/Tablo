@@ -1,0 +1,8 @@
+{
+  "name": "تابلو — سرویس اطلاعیه آنلاین",
+  "description": "پلتفرم انتشار و اشتراک‌گذاری اطلاعیه‌های آنلاین با کد QR اختصاصی و پنل تایید مدیریت",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,261 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAuthenticatedUser() {
+      return isSignedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'setineahokhosh@gmail.com' ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'organization', 'phone', 'bio', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'organization', 'phone', 'bio', 'email', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+        && data.organization is string && data.organization.size() <= 100
+        && data.phone is string && data.phone.size() <= 40
+        && data.bio is string && data.bio.size() <= 240
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'addedBy', 'createdAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.addedBy is string && isValidId(data.addedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCategory(cat) {
+      return cat in ['general', 'event', 'urgent', 'education', 'business', 'community'];
+    }
+
+    function isValidStatus(st) {
+      return st in ['pending', 'approved', 'rejected'];
+    }
+
+    function isValidNotice(data, noticeId) {
+      return data.keys().hasAll([
+          'id', 'title', 'summary', 'body', 'category',
+          'location', 'eventDate', 'contactInfo', 'hasImage',
+          'authorId', 'authorName', 'authorOrg',
+          'status', 'adminNote', 'isPinned',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'summary', 'body', 'category',
+          'location', 'eventDate', 'contactInfo', 'hasImage',
+          'authorId', 'authorName', 'authorOrg',
+          'status', 'adminNote', 'isPinned',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == noticeId && isValidId(data.id) && data.id.size() >= 4
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 280
+        && data.body is string && data.body.size() >= 2 && data.body.size() <= 4000
+        && data.category is string && isValidCategory(data.category)
+        && data.location is string && data.location.size() <= 160
+        && data.eventDate is string && data.eventDate.size() <= 80
+        && data.contactInfo is string && data.contactInfo.size() <= 160
+        && data.hasImage is bool
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && data.authorOrg is string && data.authorOrg.size() <= 100
+        && data.status is string && isValidStatus(data.status)
+        && data.adminNote is string && data.adminNote.size() <= 400
+        && data.isPinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNoticeMedia(data, noticeId) {
+      return data.keys().hasAll(['id', 'noticeId', 'authorId', 'dataUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'noticeId', 'authorId', 'dataUrl', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == noticeId && isValidId(data.id) && data.id.size() >= 4
+        && data.noticeId is string && data.noticeId == noticeId
+        && data.authorId is string && isValidId(data.authorId)
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 20
+        && data.dataUrl.size() <= 600000
+        && data.dataUrl.matches('^data:image\\/(jpeg|png|webp);base64,.*$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Users (PII Isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthenticatedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'organization', 'phone', 'bio', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 2. Admins (RBAC Registry)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming(), userId)
+        && incoming().addedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // 3. Notices (Core Entity)
+    match /notices/{noticeId} {
+      allow get: if isValidId(noticeId) && (
+        existing().status == 'approved' ||
+        (isSignedIn() && existing().authorId == request.auth.uid) ||
+        isAdmin()
+      );
+
+      allow list: if existing().status == 'approved'
+        || (isSignedIn() && existing().authorId == request.auth.uid)
+        || isAdmin();
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(noticeId)
+        && isValidNotice(incoming(), noticeId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().status == 'pending' && incoming().adminNote == '' && incoming().isPinned == false) ||
+          isAdmin()
+        )
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isAuthenticatedUser()
+        && isValidId(noticeId)
+        && isValidNotice(incoming(), noticeId)
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'adminNote', 'isPinned',
+              'title', 'summary', 'body', 'category',
+              'location', 'eventDate', 'contactInfo', 'hasImage',
+              'updatedAt'
+            ])
+          )
+          ||
+          (
+            existing().authorId == request.auth.uid &&
+            incoming().status == 'pending' &&
+            incoming().adminNote == '' &&
+            incoming().isPinned == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'summary', 'body', 'category',
+              'location', 'eventDate', 'contactInfo', 'hasImage',
+              'status', 'adminNote', 'isPinned', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAuthenticatedUser()
+        && isValidId(noticeId)
+        && (existing().authorId == request.auth.uid || isAdmin());
+    }
+
+    // 4. Notice Media (Uploaded Poster Images)
+    match /noticeMedia/{noticeId} {
+      allow get: if isValidId(noticeId) && (
+        get(/databases/$(database)/documents/notices/$(noticeId)).data.status == 'approved' ||
+        (isSignedIn() && existing().authorId == request.auth.uid) ||
+        isAdmin()
+      );
+
+      allow list: if false;
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(noticeId)
+        && isValidNoticeMedia(incoming(), noticeId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/notices/$(noticeId))
+        && get(/databases/$(database)/documents/notices/$(noticeId)).data.authorId == request.auth.uid;
+
+      allow update: if isAuthenticatedUser()
+        && isValidId(noticeId)
+        && isValidNoticeMedia(incoming(), noticeId)
+        && incoming().id == existing().id
+        && incoming().noticeId == existing().noticeId
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().authorId == request.auth.uid || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'updatedAt']);
+
+      allow delete: if isAuthenticatedUser()
+        && isValidId(noticeId)
+        && (existing().authorId == request.auth.uid || isAdmin());
+    }
+  }
+}
