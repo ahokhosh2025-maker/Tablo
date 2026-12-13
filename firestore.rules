@@ -64,6 +64,14 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidNoticeCounter(data) {
+      return data.keys().hasAll(['lastNumber', 'updatedAt'])
+        && data.keys().hasOnly(['lastNumber', 'updatedAt'])
+        && data.lastNumber is int
+        && data.lastNumber >= 1
+        && data.updatedAt is timestamp;
+    }
+
     function isValidCategory(cat) {
       return cat in ['general', 'event', 'urgent', 'education', 'business', 'community'];
     }
@@ -87,7 +95,7 @@ service cloud.firestore {
           'status', 'adminNote', 'isPinned',
           'createdAt', 'updatedAt'
         ])
-        && data.id is string && data.id == noticeId && isValidId(data.id) && data.id.size() >= 4
+        && data.id is string && data.id == noticeId && isValidId(data.id)
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
         && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 280
         && data.body is string && data.body.size() >= 2 && data.body.size() <= 4000
@@ -109,7 +117,7 @@ service cloud.firestore {
     function isValidNoticeMedia(data, noticeId) {
       return data.keys().hasAll(['id', 'noticeId', 'authorId', 'dataUrl', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'noticeId', 'authorId', 'dataUrl', 'createdAt', 'updatedAt'])
-        && data.id is string && data.id == noticeId && isValidId(data.id) && data.id.size() >= 4
+        && data.id is string && data.id == noticeId && isValidId(data.id)
         && data.noticeId is string && data.noticeId == noticeId
         && data.authorId is string && isValidId(data.authorId)
         && data.dataUrl is string
@@ -163,9 +171,33 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
     }
 
-    // 3. Notices (Core Entity)
+    // 3. Counters (Sequential Notice Numbering)
+    match /counters/{counterId} {
+      allow get: if isAuthenticatedUser() && counterId == 'notices';
+      allow list: if false;
+
+      allow create: if isAuthenticatedUser()
+        && counterId == 'notices'
+        && isValidNoticeCounter(incoming())
+        && incoming().lastNumber >= 1
+        && incoming().lastNumber <= 10
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthenticatedUser()
+        && counterId == 'notices'
+        && isValidNoticeCounter(incoming())
+        && incoming().lastNumber > existing().lastNumber
+        && incoming().lastNumber <= existing().lastNumber + 10
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastNumber', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // 4. Notices (Core Entity)
     match /notices/{noticeId} {
       allow get: if isValidId(noticeId) && (
+        resource == null ||
         existing().status == 'approved' ||
         (isSignedIn() && existing().authorId == request.auth.uid) ||
         isAdmin()
@@ -223,9 +255,10 @@ service cloud.firestore {
         && (existing().authorId == request.auth.uid || isAdmin());
     }
 
-    // 4. Notice Media (Uploaded Poster Images)
+    // 5. Notice Media (Uploaded Poster Images)
     match /noticeMedia/{noticeId} {
       allow get: if isValidId(noticeId) && (
+        resource == null ||
         get(/databases/$(database)/documents/notices/$(noticeId)).data.status == 'approved' ||
         (isSignedIn() && existing().authorId == request.auth.uid) ||
         isAdmin()

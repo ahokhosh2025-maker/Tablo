@@ -7,11 +7,11 @@ import {
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
-  writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, isOfflineFirestoreError, OperationType } from '../firebase';
 import {
@@ -25,7 +25,6 @@ import {
   PRIMARY_ADMIN_EMAIL,
   type UserProfile,
 } from '../types';
-import { generateNoticeId } from '../utils/formatters';
 
 async function withOfflineRetry<T>(fn: () => Promise<T>, attempts = 2): Promise<T> {
   let lastErr: unknown;
@@ -251,7 +250,7 @@ export async function fetchAllNoticesForAdmin(): Promise<Notice[]> {
 }
 
 export async function fetchNoticeById(noticeId: string): Promise<Notice | null> {
-  if (!FIELD_LIMITS.idPattern.test(noticeId) || noticeId.length < 4 || noticeId.length > 128) {
+  if (!FIELD_LIMITS.idPattern.test(noticeId) || noticeId.length < 1 || noticeId.length > 128) {
     return null;
   }
   const path = `notices/${noticeId}`;
@@ -265,7 +264,7 @@ export async function fetchNoticeById(noticeId: string): Promise<Notice | null> 
 }
 
 export async function fetchNoticeMedia(noticeId: string): Promise<string | null> {
-  if (!FIELD_LIMITS.idPattern.test(noticeId) || noticeId.length < 4) return null;
+  if (!FIELD_LIMITS.idPattern.test(noticeId) || noticeId.length < 1) return null;
   const path = `noticeMedia/${noticeId}`;
   try {
     const snap = await getDoc(doc(db, 'noticeMedia', noticeId));
@@ -282,47 +281,63 @@ export async function createNotice(
   profile: UserProfile,
   publishDirectly: boolean
 ): Promise<Notice> {
-  const id = generateNoticeId();
-  const path = `notices/${id}`;
   const hasImage = Boolean(input.imageDataUrl);
   const { title, summary, body } = resolveNoticeTextWithDefaults(input, hasImage);
 
-  const payload = {
-    id,
-    title,
-    summary,
-    body,
-    category: input.category,
-    location: clampText(input.location, FIELD_LIMITS.locationMax),
-    eventDate: clampText(input.eventDate, FIELD_LIMITS.eventDateMax),
-    contactInfo: clampText(input.contactInfo, FIELD_LIMITS.contactInfoMax),
-    hasImage,
-    authorId: profile.uid,
-    authorName: clampText(profile.displayName, FIELD_LIMITS.displayNameMax),
-    authorOrg: clampText(profile.organization, FIELD_LIMITS.organizationMax),
-    status: (publishDirectly ? 'approved' : 'pending') as NoticeStatus,
-    adminNote: '',
-    isPinned: false,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
-
   try {
-    await setDoc(doc(db, 'notices', id), payload);
-    if (hasImage && input.imageDataUrl) {
-      await setDoc(doc(db, 'noticeMedia', id), {
+    const allocatedId = await runTransaction(db, async (tx) => {
+      const counterRef = doc(db, 'counters', 'notices');
+      const counterSnap = await tx.get(counterRef);
+      const currentLast = counterSnap.exists()
+        ? Number((counterSnap.data() as { lastNumber?: number }).lastNumber || 0)
+        : 0;
+
+      const nextNum = currentLast >= 1 ? currentLast + 1 : 1;
+      const id = String(nextNum);
+
+      tx.set(counterRef, {
+        lastNumber: nextNum,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'notices', id), {
         id,
-        noticeId: id,
+        title,
+        summary,
+        body,
+        category: input.category,
+        location: clampText(input.location, FIELD_LIMITS.locationMax),
+        eventDate: clampText(input.eventDate, FIELD_LIMITS.eventDateMax),
+        contactInfo: clampText(input.contactInfo, FIELD_LIMITS.contactInfoMax),
+        hasImage,
+        authorId: profile.uid,
+        authorName: clampText(profile.displayName, FIELD_LIMITS.displayNameMax),
+        authorOrg: clampText(profile.organization, FIELD_LIMITS.organizationMax),
+        status: (publishDirectly ? 'approved' : 'pending') as NoticeStatus,
+        adminNote: '',
+        isPinned: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      return id;
+    });
+
+    if (hasImage && input.imageDataUrl) {
+      await setDoc(doc(db, 'noticeMedia', allocatedId), {
+        id: allocatedId,
+        noticeId: allocatedId,
         authorId: profile.uid,
         dataUrl: input.imageDataUrl,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
-    const snap = await getDoc(doc(db, 'notices', id));
-    return snap.data() as Notice;
+
+    const snap = await getDoc(doc(db, 'notices', allocatedId));
+    return normalizeNotice(snap.data() as Partial<Notice>);
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.CREATE, 'notices');
   }
 }
 
@@ -456,9 +471,7 @@ export async function deleteAdminRecord(targetUid: string): Promise<void> {
 }
 
 export async function seedSampleNotices(profile: UserProfile): Promise<void> {
-  const batch = writeBatch(db);
   const samples: Array<{
-    id: string;
     title: string;
     summary: string;
     body: string;
@@ -470,7 +483,6 @@ export async function seedSampleNotices(profile: UserProfile): Promise<void> {
     isPinned: boolean;
   }> = [
     {
-      id: 'ntc_demo_welcome',
       title: 'راه‌اندازی سامانه هوشمند اطلاع‌رسانی و کیوآر کد تابلو',
       summary: 'از این پس تمامی اطلاعیه‌های رسمی پس از تایید مدیریت، با لینک اختصاصی و کد QR قابل اسکن منتشر می‌شوند.',
       body: 'کاربران گرامی می‌توانند اطلاعیه‌های خود را به صورت متنی یا تصویری ثبت کنند.\n\nپس از بررسی و تایید توسط مدیر سامانه، صفحه اختصاصی هر اطلاعیه فعال شده و می‌توانید تصویر آماده چاپ کیوآر کد آن را دانلود کرده و در فضاهای فیزیکی یا شبکه‌های اجتماعی به اشتراک بگذارید.',
@@ -482,7 +494,6 @@ export async function seedSampleNotices(profile: UserProfile): Promise<void> {
       isPinned: true,
     },
     {
-      id: 'ntc_demo_event',
       title: 'رویداد تخصصی طراحی محصول و تجربه کاربری موبایل',
       summary: 'کارگاه عملی طراحی رابط‌های موبایلی مدرن با حضور طراحان محصول، ویژه دانشجویان و علاقه‌مندان.',
       body: 'در این رویداد یک‌روزه، اصول طراحی موبایل‌محور، تایپوگرافی استاندارد فارسی و ساخت تجربه کاربری سریع و دسترس‌پذیر به صورت عملی بررسی می‌شود.\n\nظرفیت سالن محدود است و شرکت‌کنندگان با اسکن کد QR همین اطلاعیه می‌توانند به اطلاعات کامل مکان و زمان دسترسی داشته باشند.',
@@ -494,7 +505,6 @@ export async function seedSampleNotices(profile: UserProfile): Promise<void> {
       isPinned: false,
     },
     {
-      id: 'ntc_demo_urgent',
       title: 'اطلاعیه زمان‌بندی تعمیرات دوره‌ای شبکه و دسترسی',
       summary: 'به‌روزرسانی زیرساخت سرورهای اصلی بامداد جمعه بین ساعت ۲ تا ۴ انجام خواهد شد.',
       body: 'به اطلاع همکاران و کاربران محترم می‌رساند جهت ارتقای پایداری و سرعت پاسخ‌گویی، عملیات به‌روزرسانی زیرساخت در بازه کم‌ترافیک بامداد جمعه انجام می‌شود.\n\nدر طول این بازه ممکن است دسترسی موقت با اختلال کوتاه‌مدت همراه باشد.',
@@ -506,7 +516,6 @@ export async function seedSampleNotices(profile: UserProfile): Promise<void> {
       isPinned: false,
     },
     {
-      id: 'ntc_demo_pending',
       title: 'دوره آموزشی اصول برنامه‌نویسی وب و تایپ‌اسکریپت',
       summary: 'ثبت‌نام ترم زمستان کلاس‌های پروژه محور ویژه علاقه‌مندان توسعه وب آغاز شد.',
       body: 'این اطلاعیه به عنوان نمونه در صف تایید مدیر ثبت شده است تا بتوانید فرآیند بررسی، تایید یا رد اطلاعیه در پنل مدیریت را آزمایش کنید.',
@@ -520,28 +529,47 @@ export async function seedSampleNotices(profile: UserProfile): Promise<void> {
   ];
 
   try {
-    for (const item of samples) {
-      batch.set(doc(db, 'notices', item.id), {
-        id: item.id,
-        title: item.title,
-        summary: item.summary,
-        body: item.body,
-        category: item.category,
-        location: item.location,
-        eventDate: item.eventDate,
-        contactInfo: item.contactInfo,
-        hasImage: false,
-        authorId: profile.uid,
-        authorName: profile.displayName,
-        authorOrg: profile.organization || 'مدیریت سامانه',
-        status: item.status,
-        adminNote: '',
-        isPinned: item.isPinned,
-        createdAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const counterRef = doc(db, 'counters', 'notices');
+      const counterSnap = await tx.get(counterRef);
+      const currentLast = counterSnap.exists()
+        ? Number((counterSnap.data() as { lastNumber?: number }).lastNumber || 0)
+        : 0;
+      const startNum = currentLast >= 1 ? currentLast + 1 : 1;
+      const finalLast = startNum + samples.length - 1;
+
+      tx.set(counterRef, {
+        lastNumber: finalLast,
         updatedAt: serverTimestamp(),
       });
-    }
-    await batch.commit();
+
+      const assigned = samples.map((item, index) => ({
+        id: String(startNum + index),
+        item,
+      }));
+
+      for (const { id, item } of assigned) {
+        tx.set(doc(db, 'notices', id), {
+          id,
+          title: item.title,
+          summary: item.summary,
+          body: item.body,
+          category: item.category,
+          location: item.location,
+          eventDate: item.eventDate,
+          contactInfo: item.contactInfo,
+          hasImage: false,
+          authorId: profile.uid,
+          authorName: profile.displayName,
+          authorOrg: profile.organization || 'مدیریت سامانه',
+          status: item.status,
+          adminNote: '',
+          isPinned: item.isPinned,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'notices');
   }

@@ -3,9 +3,7 @@ import { CATEGORY_META, type Notice } from '../types';
 
 export function getNoticeShareUrl(noticeId: string): string {
   if (typeof window === 'undefined') return '';
-  const url = new URL(window.location.origin);
-  url.searchParams.set('notice', noticeId);
-  return url.toString();
+  return `${window.location.origin}/${encodeURIComponent(noticeId)}`;
 }
 
 export async function generateQrDataUrl(text: string, width = 360): Promise<string> {

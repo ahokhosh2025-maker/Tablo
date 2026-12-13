@@ -121,8 +121,8 @@ export function QrCodePanel({ notice }: QrCodePanelProps) {
           ) : (
             <div className="w-48 h-48 sm:w-52 sm:h-52 bg-slate-100 rounded-xl animate-pulse" />
           )}
-          <span className="font-mono-code text-[11px] text-slate-400 tracking-tight">
-            {notice.id}
+          <span className="font-mono-code text-xs text-slate-500 tracking-tight">
+            #{notice.id}
           </span>
         </div>
       </div>

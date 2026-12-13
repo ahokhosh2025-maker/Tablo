@@ -16,5 +16,30 @@
   <body class="bg-slate-50 text-slate-900 antialiased selection:bg-indigo-100 selection:text-indigo-900">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      window.addEventListener('load', function () {
+        function hideNetlifyOverlay() {
+          var nodes = document.querySelectorAll('body > *:not(#root), html > *:not(head):not(body)');
+          for (var i = 0; i < nodes.length; i++) {
+            var el = nodes[i];
+            if (!el || el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'LINK') continue;
+            var text = (el.textContent || '').toLowerCase();
+            var attrs = ((el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '')).toLowerCase();
+            var hasNetlifyLink = !!(el.querySelector && el.querySelector('a[href*="netlify.com"]'));
+            if (
+              text.indexOf('powered by netlify') !== -1 ||
+              text.indexOf('netlify') !== -1 ||
+              attrs.indexOf('netlify') !== -1 ||
+              hasNetlifyLink
+            ) {
+              el.style.setProperty('display', 'none', 'important');
+            }
+          }
+        }
+        setTimeout(hideNetlifyOverlay, 1200);
+        setTimeout(hideNetlifyOverlay, 3000);
+        setTimeout(hideNetlifyOverlay, 6000);
+      });
+    </script>
   </body>
 </html>

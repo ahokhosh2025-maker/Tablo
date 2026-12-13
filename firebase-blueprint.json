@@ -78,6 +78,21 @@
       },
       "required": ["uid", "email", "addedBy", "createdAt"]
     },
+    "NoticeCounter": {
+      "title": "NoticeCounter",
+      "description": "Atomic sequential counter for short numeric notice URLs starting at 1.",
+      "type": "object",
+      "properties": {
+        "lastNumber": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["lastNumber", "updatedAt"]
+    },
     "Notice": {
       "title": "Notice",
       "description": "Online public notice with optional uploaded poster image requiring admin approval before public visibility.",
@@ -85,7 +100,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "minLength": 4,
+          "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
@@ -190,13 +205,13 @@
       "properties": {
         "id": {
           "type": "string",
-          "minLength": 4,
+          "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "noticeId": {
           "type": "string",
-          "minLength": 4,
+          "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
@@ -232,6 +247,10 @@
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Delegated admin registry managed exclusively by existing admins."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/NoticeCounter" },
+      "description": "Sequential counter document for generating short numeric notice IDs starting from 1."
     },
     "/notices/{noticeId}": {
       "schema": { "$ref": "#/entities/Notice" },

@@ -32,6 +32,7 @@ import {
 } from './services/noticeService';
 import {
   CATEGORY_META,
+  FIELD_LIMITS,
   type Notice,
   type NoticeCategory,
   type UserProfile,
@@ -51,6 +52,15 @@ const FILTER_CATEGORIES: Array<{ key: 'all' | NoticeCategory; label: string }> =
 
 function getInitialNoticeIdFromUrl(): string | null {
   if (typeof window === 'undefined') return null;
+  const pathSeg = window.location.pathname.replace(/^\/+|\/+$/g, '');
+  if (
+    pathSeg &&
+    !pathSeg.includes('/') &&
+    !pathSeg.includes('.') &&
+    FIELD_LIMITS.idPattern.test(pathSeg)
+  ) {
+    return decodeURIComponent(pathSeg);
+  }
   const params = new URLSearchParams(window.location.search);
   const id = params.get('notice');
   return id ? id.trim() : null;
@@ -240,7 +250,7 @@ export default function App() {
     setSelectedNoticeId(null);
     setEditingNotice(null);
     setView('home');
-    if (window.location.search) {
+    if (window.location.pathname !== '/' || window.location.search) {
       window.history.pushState(null, '', '/');
     }
     void loadPublic();
@@ -253,9 +263,7 @@ export default function App() {
       setDetailNotice(notice);
     }
     setView('detail');
-    const url = new URL(window.location.href);
-    url.searchParams.set('notice', id);
-    window.history.pushState(null, '', url.pathname + url.search);
+    window.history.pushState(null, '', `/${encodeURIComponent(id)}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 

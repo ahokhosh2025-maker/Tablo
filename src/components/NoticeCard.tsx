@@ -106,6 +106,8 @@ export function NoticeCard({
           )}
           <span aria-hidden="true">·</span>
           <span className="tabular-nums">{formatPersianDate(notice.createdAt)}</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono-code tabular-nums">#{notice.id}</span>
           {notice.location && (
             <>
               <span aria-hidden="true">·</span>

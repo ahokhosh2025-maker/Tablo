@@ -164,7 +164,7 @@ export function NoticeDetailView({
                     )}
                   </div>
                   <p className="text-xs text-slate-400 tabular-nums">
-                    ثبت شده در {formatPersianDateTime(notice.createdAt)}
+                    شماره {notice.id} · ثبت شده در {formatPersianDateTime(notice.createdAt)}
                   </p>
                 </div>
               </div>
